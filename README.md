@@ -33,21 +33,45 @@ Ogni procedura segue lo stesso schema, da copiare dal [modello](template/Nome_Pr
 3. **Logica di caricamento** e `COMMIT`.
 4. **CATCH:** `ROLLBACK` se c'è una transazione aperta, costruzione di un messaggio con procedura, riga e numero dell'errore, mail se `@InvioMail = 1`, rilancio dell'errore con `;THROW`.
 
+Il diagramma segue un'esecuzione dall'alto: il ramo di sinistra è quello riuscito, quello di destra la gestione dell'errore.
+
 ```mermaid
-flowchart TD
-    A["Avvio: SET XACT_ABORT, NOCOUNT ON"] --> B["TRY: BEGIN TRANSACTION"]
+flowchart TB
+    A(["SET XACT_ABORT, NOCOUNT ON"]) --> B["TRY: BEGIN TRANSACTION"]
     B --> C{"Oggetti presenti?"}
-    C -- no --> E["RAISERROR: oggetto inesistente"]
     C -- sì --> D["Logica di caricamento"]
-    D -- ok --> F["COMMIT"]
-    D -- errore --> G["CATCH"]
+    C -- no --> E["RAISERROR"]
+    D -- ok --> F(["COMMIT"])
+    D -- errore --> G["CATCH: ROLLBACK<br/>e messaggio di errore"]
     E --> G
-    G --> H["ROLLBACK se @@TRANCOUNT > 0"]
-    H --> I["Messaggio: procedura, riga, numero"]
-    I --> J{"@InvioMail = 1?"}
-    J -- sì --> K["sp_send_dbmail"]
-    J -- no --> L["THROW: l'errore risale al chiamante o al job"]
-    K --> L
+    G --> H{"@InvioMail = 1?"}
+    H -- sì --> I["sp_send_dbmail"]
+    H -- no --> J(["THROW al chiamante"])
+    I --> J
+```
+
+Lo schema mostra dove si trovano gli oggetti coinvolti e in che verso passano chiamata, errore e mail.
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│ Istanza SQL Server                                           │
+│                                                              │
+│   ┌──────────────────────────────────────────────────────┐   │
+│   │ SQL Server Agent                                     │   │
+│   │ job, step T-SQL: EXEC procedura @InvioMail = 1       │   │
+│   └────────┬────────────────────────────────────▲────────┘   │
+│            │ EXEC                        ;THROW │            │
+│   ┌────────▼────────────────────────────────────┴────────┐   │
+│   │ Database applicativo                                 │   │
+│   │ procedura dal modello, tabelle di destinazione       │   │
+│   └────────┬─────────────────────────────────────────────┘   │
+│            │ sp_send_dbmail, solo se @InvioMail = 1          │
+│   ┌────────▼─────────────────────────────────────────────┐   │
+│   │ msdb: Database Mail, profilo {{PROFILO_MAIL}}        │   │
+│   └────────┬─────────────────────────────────────────────┘   │
+└────────────┼─────────────────────────────────────────────────┘
+             ▼
+       mail a {{EMAIL_UTENTE}}
 ```
 
 ## Esempio d'uso
